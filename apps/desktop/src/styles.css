@@ -1,0 +1,219 @@
+:root {
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+  line-height: 1.4;
+}
+
+body {
+  margin: 0;
+  background: #0b0d12;
+  color: #e6e6e6;
+}
+
+a {
+  color: #8ab4ff;
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.container {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.nav {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #222;
+  position: sticky;
+  top: 0;
+  background: #0b0d12;
+  z-index: 10;
+}
+
+.card {
+  border: 1px solid #222;
+  border-radius: 10px;
+  padding: 12px;
+  background: #0f1320;
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+button {
+  background: #1f6feb;
+  border: 0;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+button.secondary {
+  background: transparent;
+  border: 1px solid #2a2a2a;
+  color: #e6e6e6;
+}
+
+button.secondary:hover {
+  background: #141a2a;
+}
+
+button.sm {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+input, textarea, select {
+  width: 100%;
+  background: #0b0d12;
+  border: 1px solid #2a2a2a;
+  color: #e6e6e6;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+label {
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+h1, h2, h3 {
+  margin: 8px 0;
+}
+
+.small {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.muted {
+  opacity: 0.7;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid #2a2a2a;
+  border-radius: 999px;
+  font-size: 12px;
+  margin-left: 8px;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid #222;
+  margin: 12px 0;
+}
+
+pre {
+  overflow: auto;
+  padding: 12px;
+  background: #0b0d12;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+}
+
+/* ---------
+   New UI helpers
+--------- */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.toolbar {
+  position: sticky;
+  top: 56px; /* below the main nav */
+  z-index: 5;
+  background: #0f1320;
+  border-bottom: 1px solid #222;
+  padding: 10px;
+  margin: -12px -12px 12px -12px; /* stretch to card edges */
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
+}
+
+details.simple {
+  border: 1px solid #222;
+  border-radius: 10px;
+  padding: 10px;
+  background: #0b0d12;
+}
+
+details.simple summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details.volume {
+  border: 1px solid #222;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #0b0d12;
+  margin-bottom: 10px;
+}
+
+details.volume summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 700;
+  padding: 6px 4px;
+  list-style: none;
+}
+
+details.volume summary::-webkit-details-marker {
+  display: none;
+}
+
+details.volume summary::before {
+  content: '▸';
+  opacity: 0.8;
+  margin-right: 6px;
+}
+
+details.volume[open] summary::before {
+  content: '▾';
+}
+
+.volumeSummary {
+  scroll-margin-top: 80px; /* helps "jump to volume" not hide under sticky nav */
+}
+
+.chapterRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 6px;
+  border-top: 1px solid #222;
+}
+
+.chapterRow:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.chapterRow .title {
+  font-weight: 600;
+}
