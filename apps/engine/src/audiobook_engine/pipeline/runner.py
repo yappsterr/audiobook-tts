@@ -17,7 +17,13 @@ def run_pipeline(raw_text: str) -> Dict[str, Any]:
     # (You can later replace this with SSML, speaker tags, etc.)
     tts_lines = []
     for seg in annotations:
-        prefix = "[DIALOGUE]" if seg.get("kind") == "dialogue" else "[NARRATION]"
+        kind = (seg.get("kind") or "narration").strip().lower()
+        if kind == "dialogue":
+            prefix = "[DIALOGUE]"
+        elif kind == "thought":
+            prefix = "[THOUGHT]"
+        else:
+            prefix = "[NARRATION]"
         tts_lines.append(f"{prefix} {seg.get('text','').strip()}")
     tts_script = "\n\n".join(tts_lines).strip() + "\n"
 

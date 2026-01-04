@@ -36,6 +36,7 @@ const API_BASE = '/api'
 
 async function http<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
+    cache: 'no-store',
     ...opts,
     headers: {
       'Content-Type': 'application/json',
@@ -53,8 +54,7 @@ export const api = {
   listBooks: () => http<Book[]>('/library/books'),
   listBooksOverview: () => http<BookOverview[]>('/library/books/overview'),
 
-  createBook: (title: string) =>
-    http<Book>('/library/books', { method: 'POST', body: JSON.stringify({ title }) }),
+  createBook: (title: string) => http<Book>('/library/books', { method: 'POST', body: JSON.stringify({ title }) }),
   getBook: (bookId: string) => http<Book>(`/library/books/${bookId}`),
 
   listChapters: (bookId: string) => http<Chapter[]>(`/library/books/${bookId}/chapters`),
@@ -64,8 +64,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getChapter: (bookId: string, chapterId: string) =>
-    http<Chapter>(`/library/books/${bookId}/chapters/${chapterId}`),
+  getChapter: (bookId: string, chapterId: string) => http<Chapter>(`/library/books/${bookId}/chapters/${chapterId}`),
 
   updateRaw: (bookId: string, chapterId: string, raw_text: string) =>
     http<Chapter>(`/library/books/${bookId}/chapters/${chapterId}/raw`, {
@@ -88,6 +87,9 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
+  analyzeStreamUrl: (bookId: string, chapterId: string) =>
+    `${API_BASE}/library/books/${bookId}/chapters/${chapterId}/analyze/stream`,
+
   runPipeline: (bookId: string, chapterId: string) =>
     http<any>(`/library/books/${bookId}/chapters/${chapterId}/pipeline`, {
       method: 'POST',
@@ -99,13 +101,10 @@ export const api = {
 
   listManualIndexes: () => http<any[]>('/imports/manual-indexes'),
   importManualIndexFile: (indexId: string) =>
-    http<{ book_id: string; created_chapters: number }>(
-      `/imports/manual-indexes/${encodeURIComponent(indexId)}/import`,
-      {
-        method: 'POST',
-        body: JSON.stringify({}),
-      },
-    ),
+    http<{ book_id: string; created_chapters: number }>(`/imports/manual-indexes/${encodeURIComponent(indexId)}/import`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   importManualIndexBody: (indexObj: any) =>
     http<{ book_id: string; created_chapters: number }>(`/imports/manual-index`, {
       method: 'POST',
@@ -113,9 +112,13 @@ export const api = {
     }),
 
   getArtifact: async (bookId: string, chapterId: string, name: string): Promise<any> => {
-    const res = await fetch(
-      `${API_BASE}/library/books/${bookId}/chapters/${chapterId}/artifact/${encodeURIComponent(name)}`,
-    )
+    const res = await fetch(`${API_BASE}/library/books/${bookId}/chapters/${chapterId}/artifact/${encodeURIComponent(name)}`, {
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      },
+    })
     if (!res.ok) {
       const text = await res.text()
       throw new Error(`${res.status} ${res.statusText}: ${text}`)
@@ -126,10 +129,8 @@ export const api = {
     return await res.text()
   },
 
-  exportChapterUrl: (bookId: string, chapterId: string) =>
-    `${API_BASE}/library/books/${bookId}/chapters/${chapterId}/export`,
+  exportChapterUrl: (bookId: string, chapterId: string) => `${API_BASE}/library/books/${bookId}/chapters/${chapterId}/export`,
 
   artifactUrl: (bookId: string, chapterId: string, name: string) =>
     `${API_BASE}/library/books/${bookId}/chapters/${chapterId}/artifact/${encodeURIComponent(name)}`,
-
 }

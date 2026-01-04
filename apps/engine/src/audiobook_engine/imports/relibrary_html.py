@@ -49,7 +49,6 @@ class _TreeBuilder(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
-        # pop until we find matching tag
         for i in range(len(self._stack) - 1, 0, -1):
             if self._stack[i].tag == t:
                 del self._stack[i:]
@@ -78,10 +77,6 @@ def _classes(node: Node) -> set[str]:
     return set((node.attrs.get("class") or "").split())
 
 
-def _has_class(node: Node, cls: str) -> bool:
-    return cls in _classes(node)
-
-
 def _text_content(node: Union[Node, str]) -> str:
     """Extract text content; treat <br> as newline; ignore tag names."""
     parts: List[str] = []
@@ -102,7 +97,6 @@ def _text_content(node: Union[Node, str]) -> str:
 
 def _clean_text(s: str) -> str:
     t = s.replace("\r", "")
-    # normalize whitespace without destroying intentional newlines
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r" *\n *", "\n", t)
     t = re.sub(r"\n{3,}", "\n\n", t)
@@ -117,7 +111,6 @@ def _find_first(node: Node, tag: str) -> Optional[Node]:
 
 
 def _contains_more_marker(node: Node) -> bool:
-    """Re:Library pages usually contain: <span id="more-XXXXX"></span>."""
     for n in _iter_nodes(node):
         if n.tag == "span" and (n.attrs.get("id") or "").startswith("more-"):
             return True
@@ -128,7 +121,6 @@ def _looks_like_story_paragraph(txt: str) -> bool:
     if len(txt) < 40:
         return False
     low = txt.lower()
-    # common non-story snippets
     noise = [
         "leave a comment",
         "unlock early access",
@@ -148,7 +140,6 @@ def _looks_like_story_paragraph(txt: str) -> bool:
 
 
 def _is_footer_boundary(node: Node) -> bool:
-    """Stop capturing when we hit obvious footer/nav blocks after story start."""
     if node.tag == "hr" and (node.attrs.get("id") or "") == "ref":
         return True
 
@@ -161,7 +152,6 @@ def _is_footer_boundary(node: Node) -> bool:
 
 
 def _is_ignored(node: Node) -> bool:
-    """Ignore obvious ads/widgets/scripts."""
     if node.tag in ("script", "style", "noscript"):
         return True
 
@@ -170,11 +160,32 @@ def _is_ignored(node: Node) -> bool:
         if "code-block" in cls or "ad-slot" in cls:
             return True
 
-    # custom ad tag seen in Re:Library HTML
     if node.tag == "pgs-ad":
         return True
 
     return False
+
+
+def _collect_emphasis_runs(node: Node) -> List[str]:
+    """
+    Minimal metadata capture for italics/emphasis.
+    We don't preserve exact offsets yet, but we do keep the emphasized text runs.
+    """
+    runs: List[str] = []
+    for n in _iter_nodes(node):
+        if n.tag in ("em", "i"):
+            txt = _clean_text(_text_content(n))
+            if txt:
+                runs.append(txt)
+    # de-dup but preserve order-ish
+    out: List[str] = []
+    seen = set()
+    for r in runs:
+        if r in seen:
+            continue
+        seen.add(r)
+        out.append(r)
+    return out
 
 
 # -----------------------------
@@ -182,14 +193,9 @@ def _is_ignored(node: Node) -> bool:
 # -----------------------------
 
 def _extract_meta(entry: Node) -> Dict[str, Any]:
-    """
-    Pulls values from the metadata table often found near the top:
-    Author, Original Source, Translator, English Source, Editor(s), Word Count.
-    """
     tables = [n for n in _iter_nodes(entry) if n.tag == "table" and (n.attrs.get("id") or "") == "fixed"]
     chosen: Optional[Node] = None
 
-    # There can be multiple #fixed tables (e.g. "Support Us" later).
     for t in tables:
         ttxt = _text_content(t)
         if "Author" in ttxt and "Translator" in ttxt:
@@ -205,7 +211,6 @@ def _extract_meta(entry: Node) -> Dict[str, Any]:
     wc_chars: Optional[int] = None
     wc_words: Optional[int] = None
 
-    # Most keys appear as "Key: Value" inside <span>.
     for sp in spans:
         txt = _clean_text(_text_content(sp))
 
@@ -225,7 +230,6 @@ def _extract_meta(entry: Node) -> Dict[str, Any]:
         elif key == "English Source":
             meta["english_source"] = val
         elif key == "Editor(s)":
-            # split on commas / ampersands / "and"
             editors = [e.strip() for e in re.split(r",|&| and ", val) if e.strip()]
             meta["editors"] = editors
         elif key == "Word Count":
@@ -248,7 +252,6 @@ def _extract_meta(entry: Node) -> Dict[str, Any]:
 
 
 def _extract_links(entry: Node) -> Dict[str, Any]:
-    """Attempt to extract Next / Index links if present."""
     out: Dict[str, Any] = {}
 
     next_url: Optional[str] = None
@@ -269,7 +272,6 @@ def _extract_links(entry: Node) -> Dict[str, Any]:
                 if not next_title:
                     next_title = _clean_text(_text_content(a)) or None
 
-        # "Index" is typically in a div.PageLink that is NOT nextPageLink
         if "PageLink" in cls and "nextPageLink" not in cls:
             a = _find_first(n, "a")
             if a:
@@ -295,10 +297,10 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
     if _is_ignored(node):
         return []
 
-    # Paragraph
     if node.tag == "p":
         img = _find_first(node, "img")
         txt = _clean_text(_text_content(node))
+        emph = _collect_emphasis_runs(node)
 
         if img and not txt:
             return [
@@ -311,10 +313,12 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
             ]
 
         if txt:
-            return [{"type": "p", "text": txt}]
+            b: Dict[str, Any] = {"type": "p", "text": txt}
+            if emph:
+                b["emphasis"] = emph
+            return [b]
         return []
 
-    # Lists
     if node.tag in ("ul", "ol"):
         items: List[str] = []
         for li in _iter_nodes(node):
@@ -324,17 +328,21 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
                     items.append(t)
         return [{"type": "list", "items": items}] if items else []
 
-    # Divider
     if node.tag == "hr":
         return [{"type": "divider"}]
 
-    # Divs (quote, divider, etc)
     if node.tag == "div":
         cls = _classes(node)
 
         if "su-quote" in cls:
             txt = _clean_text(_text_content(node))
-            return [{"type": "quote", "text": txt}] if txt else []
+            emph = _collect_emphasis_runs(node)
+            if not txt:
+                return []
+            b: Dict[str, Any] = {"type": "quote", "text": txt}
+            if emph:
+                b["emphasis"] = emph
+            return [b]
 
         if "su-divider" in cls:
             return [{"type": "divider"}]
@@ -342,14 +350,12 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
         if "code-block" in cls or "ad-slot" in cls:
             return []
 
-        # Generic div: recurse into children
         out: List[Dict[str, Any]] = []
         for ch in node.children:
             if isinstance(ch, Node):
                 out.extend(_node_to_blocks(ch))
         return out
 
-    # Image (if not wrapped in <p>)
     if node.tag == "img":
         return [
             {
@@ -360,7 +366,6 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
             }
         ]
 
-    # Default: recurse
     out = []
     for ch in node.children:
         if isinstance(ch, Node):
@@ -369,12 +374,6 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
 
 
 def _blocks_to_raw_text(blocks: List[Dict[str, Any]]) -> str:
-    """
-    Convert blocks -> raw chapter text.
-
-    - Includes paragraphs, quotes, lists, dividers.
-    - Omits images from the raw story text (but they remain in structured JSON).
-    """
     paras: List[str] = []
 
     for b in blocks:
@@ -390,9 +389,6 @@ def _blocks_to_raw_text(blocks: List[Dict[str, Any]]) -> str:
                 paras.append("\n".join([f"- {i}" for i in items]))
         elif t == "divider":
             paras.append("---")
-        else:
-            # image or unknown: ignore in raw.txt
-            pass
 
     out = "\n\n".join([p for p in paras if p]).strip()
     return out + ("\n" if out else "")
@@ -408,14 +404,12 @@ def _find_entry_content(root: Node) -> Node:
 def _extract_blocks(entry: Node) -> List[Dict[str, Any]]:
     children = entry.children
 
-    # Prefer starting after <span id="more-..."> if present.
     start_idx: Optional[int] = None
     for i, ch in enumerate(children):
         if isinstance(ch, Node) and _contains_more_marker(ch):
             start_idx = i + 1
             break
 
-    # Fallback: start at first story-ish paragraph
     if start_idx is None:
         for i, ch in enumerate(children):
             if isinstance(ch, Node) and ch.tag == "p":
@@ -436,7 +430,6 @@ def _extract_blocks(entry: Node) -> List[Dict[str, Any]]:
             continue
         blocks.extend(_node_to_blocks(ch))
 
-    # Clean + assign IDs
     cleaned: List[Dict[str, Any]] = []
     for b in blocks:
         bt = b.get("type")
@@ -457,12 +450,6 @@ def _extract_blocks(entry: Node) -> List[Dict[str, Any]]:
 # -----------------------------
 
 def parse_relibrary_entry_html(html: str) -> Dict[str, Any]:
-    """
-    Parse a pasted Re:Library entry-content HTML blob into:
-
-    - structured: provider/meta/blocks (+ captured_at)
-    - raw_text: clean story text for raw.txt
-    """
     if not html or not html.strip():
         raise ValueError("Empty HTML")
 

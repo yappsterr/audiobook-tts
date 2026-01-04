@@ -2,19 +2,19 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from audiobook_engine.imports.relibrary_html import parse_relibrary_entry_html
+from audiobook_engine.llm.analyze import analyze_chapter_segments
+from audiobook_engine.llm.config import get_llm_config
 from audiobook_engine.models.library import Book, Chapter
 from audiobook_engine.pipeline.runner import run_pipeline
 from audiobook_engine.storage.paths import BOOKS_DIR, ensure_dirs
 from audiobook_engine.utils.time import now_iso
-
-# NEW:
-from audiobook_engine.llm.analyze import analyze_chapter_segments
-from audiobook_engine.llm.config import get_llm_config
 
 
 def _safe_read_json(path: Path) -> Dict[str, Any]:
@@ -24,6 +24,13 @@ def _safe_read_json(path: Path) -> Dict[str, Any]:
 def _write_json(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int((os.getenv(name) or str(default)).strip())
+    except Exception:
+        return default
 
 
 def _book_dir(book_id: str) -> Path:
@@ -100,7 +107,6 @@ def list_chapters(book_id: str) -> List[Chapter]:
             continue
 
     def sort_key(c: Chapter) -> Tuple:
-        # Sort by volume, then order, then chapter number, then part, then title
         return (
             c.volume_number if c.volume_number is not None else 10_000,
             c.order if c.order is not None else 10_000,
@@ -132,7 +138,6 @@ def create_chapter(
     raw_text: Optional[str] = None,
 ) -> Chapter:
     ensure_dirs()
-    # Ensure book exists
     _ = get_book(book_id)
     ch_id = str(uuid.uuid4())
     now = now_iso()
@@ -186,6 +191,56 @@ def read_artifact_json(book_id: str, chapter_id: str, name: str) -> Any:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def ingest_relibrary_html(book_id: str, chapter_id: str, html: str) -> Dict[str, Any]:
+    ensure_dirs()
+
+    chapter = get_chapter(book_id, chapter_id)
+    cdir = _chapter_dir(book_id, chapter_id)
+    cdir.mkdir(parents=True, exist_ok=True)
+
+    if not html or not html.strip():
+        raise ValueError("Empty HTML")
+
+    parsed = parse_relibrary_entry_html(html)
+    structured = parsed["structured"]
+    raw_text = parsed["raw_text"]
+
+    (cdir / "source.relibrary.html").write_text(html, encoding="utf-8")
+    _write_json(cdir / "source.relibrary.json", structured)
+    (cdir / "raw.txt").write_text(raw_text, encoding="utf-8")
+
+    # Clear derived outputs so UI can't show stale results
+    for name in [
+        "normalized.txt",
+        "segments.json",
+        "annotations.json",
+        "tts_script.txt",
+        "pipeline.json",
+        "performance_plan.json",
+        "llm_output.json",
+        "llm_output_chunks.jsonl",
+        "llm_trace.jsonl",
+        "llm_error.txt",
+    ]:
+        p = cdir / name
+        if p.exists():
+            try:
+                p.unlink()
+            except Exception:
+                pass
+
+    chapter.has_raw = True
+    chapter.updated_at = now_iso()
+    chapter.pipeline = {}
+    _write_json(_chapter_json(book_id, chapter_id), chapter.model_dump())
+
+    return {
+        "structured": structured,
+        "raw_text": raw_text,
+        "artifacts": list_chapter_artifacts(book_id, chapter_id),
+    }
+
+
 def run_chapter_pipeline(book_id: str, chapter_id: str) -> Dict[str, Any]:
     chapter = get_chapter(book_id, chapter_id)
     cdir = _chapter_dir(book_id, chapter_id)
@@ -196,21 +251,15 @@ def run_chapter_pipeline(book_id: str, chapter_id: str) -> Dict[str, Any]:
     raw = raw_path.read_text(encoding="utf-8")
     result = run_pipeline(raw)
 
-    # Persist artifacts
     (cdir / "normalized.txt").write_text(result["normalized_text"], encoding="utf-8")
     _write_json(cdir / "segments.json", result["segments"])
     _write_json(cdir / "annotations.json", result["annotations"])
     (cdir / "tts_script.txt").write_text(result["tts_script"], encoding="utf-8")
     _write_json(
         cdir / "pipeline.json",
-        {
-            k: v
-            for k, v in result.items()
-            if k not in ("normalized_text", "segments", "annotations", "tts_script")
-        },
+        {k: v for k, v in result.items() if k not in ("normalized_text", "segments", "annotations", "tts_script")},
     )
 
-    # Update chapter metadata (CHANGED: preserve other keys like pipeline["llm"])
     chapter.pipeline = chapter.pipeline or {}
     chapter.pipeline.update(
         {
@@ -231,11 +280,81 @@ def run_chapter_pipeline(book_id: str, chapter_id: str) -> Dict[str, Any]:
     return chapter.pipeline
 
 
-# NEW:
+def _surrounding_chapter_context(book_id: str, chapter_id: str) -> List[Dict[str, Any]]:
+    """
+    Build a context bundle containing snippets from previous/next chapters:
+    - tries to use segments.json for those chapters (runs pipeline if needed and raw exists)
+    - returns a small list of dicts with chapter titles + segment snippets
+    """
+    before_n = _env_int("AUDIOBOOK_LLM_SURROUNDING_CHAPTERS_BEFORE", 2)
+    after_n = _env_int("AUDIOBOOK_LLM_SURROUNDING_CHAPTERS_AFTER", 2)
+    segs_per = _env_int("AUDIOBOOK_LLM_SURROUNDING_SEGMENTS", 8)
+
+    chs = list_chapters(book_id)
+    idx = next((i for i, c in enumerate(chs) if c.id == chapter_id), None)
+    if idx is None:
+        return []
+
+    neighbors: List[Tuple[str, Chapter]] = []
+    for j in range(max(0, idx - before_n), idx):
+        neighbors.append(("prev", chs[j]))
+    for j in range(idx + 1, min(len(chs), idx + 1 + after_n)):
+        neighbors.append(("next", chs[j]))
+
+    out: List[Dict[str, Any]] = []
+    for direction, ch in neighbors:
+        cdir = _chapter_dir(book_id, ch.id)
+        seg_path = cdir / "segments.json"
+        raw_path = cdir / "raw.txt"
+
+        if not seg_path.exists() and raw_path.exists():
+            try:
+                run_chapter_pipeline(book_id, ch.id)
+            except Exception:
+                pass
+
+        if not seg_path.exists():
+            continue
+
+        try:
+            segs = json.loads(seg_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+
+        compact = []
+        for s in segs:
+            txt = (s.get("text") or "").strip()
+            if not txt:
+                continue
+            compact.append({"id": str(s.get("id")), "kind": str(s.get("kind") or "narration"), "text": txt})
+
+        if not compact:
+            continue
+
+        snippet = compact[-segs_per:] if direction == "prev" else compact[:segs_per]
+
+        out.append(
+            {
+                "direction": direction,
+                "chapter_id": ch.id,
+                "chapter_title": ch.title,
+                "segments": snippet,
+            }
+        )
+
+    return out
+
+
 def run_chapter_llm_analysis(book_id: str, chapter_id: str) -> Dict[str, Any]:
     """
     Produces performance_plan.json using the configured LLM provider.
-    Requires segments.json (runs preprocess pipeline automatically if raw.txt exists).
+    Includes snippets from 2 prev + 2 next chapters where possible.
+
+    Writes:
+      - llm_trace.jsonl (streamed trace + deltas)
+      - llm_output_chunks.jsonl (raw JSON emitted per chunk attempt)
+      - performance_plan.json (final merged validated plan)
+      - llm_output.json (alias of performance_plan.json for easy discovery in UI)
     """
     book = get_book(book_id)
     chapter = get_chapter(book_id, chapter_id)
@@ -252,31 +371,112 @@ def run_chapter_llm_analysis(book_id: str, chapter_id: str) -> Dict[str, Any]:
 
     segments = json.loads(seg_path.read_text(encoding="utf-8"))
 
-    known_characters = []
+    known_characters: List[str] = []
     try:
         known_characters = list((book.metadata or {}).get("characters") or [])
     except Exception:
         known_characters = []
 
-    plan = analyze_chapter_segments(
-        segments,
-        book_title=book.title,
-        chapter_title=chapter.title,
-        known_characters=known_characters,
-    )
+    # Lock to prevent double-run
+    lock_path = cdir / "llm_running.json"
+    if lock_path.exists():
+        try:
+            info = json.loads(lock_path.read_text(encoding="utf-8"))
+            started_at = info.get("started_at")
+            run_id = info.get("run_id")
+            raise ValueError(f"LLM analysis already running (run_id={run_id}, started_at={started_at})")
+        except ValueError:
+            raise
+        except Exception:
+            raise ValueError("LLM analysis already running")
 
-    # Persist artifact
-    _write_json(cdir / "performance_plan.json", plan.model_dump())
+    run_id = str(uuid.uuid4())
+    lock_path.write_text(json.dumps({"run_id": run_id, "started_at": now_iso()}, ensure_ascii=False), encoding="utf-8")
+
+    # Clear stale outputs so UI doesn't show old results
+    for name in ["performance_plan.json", "llm_output.json", "llm_output_chunks.jsonl", "llm_error.txt"]:
+        p = cdir / name
+        if p.exists():
+            try:
+                p.unlink()
+            except Exception:
+                pass
+
+    trace_path = cdir / "llm_trace.jsonl"
+    try:
+        trace_path.write_text("", encoding="utf-8")
+    except Exception:
+        trace_path = None  # type: ignore[assignment]
+
+    output_chunks_path = cdir / "llm_output_chunks.jsonl"
+    try:
+        output_chunks_path.write_text("", encoding="utf-8")
+    except Exception:
+        output_chunks_path = None  # type: ignore[assignment]
+
+    try:
+        surrounding = _surrounding_chapter_context(book_id, chapter_id)
+
+        plan = analyze_chapter_segments(
+            segments,
+            book_title=book.title,
+            chapter_title=chapter.title,
+            known_characters=known_characters,
+            surrounding_chapters=surrounding,
+            trace_path=trace_path,
+            raw_output_path=output_chunks_path,
+            run_id=run_id,
+        )
+
+    except Exception as e:
+        (cdir / "llm_error.txt").write_text(str(e), encoding="utf-8")
+        if trace_path:
+            try:
+                with trace_path.open("a", encoding="utf-8", newline="\n") as f:
+                    f.write(
+                        json.dumps(
+                            {
+                                "event": "analyze_error",
+                                "run_id": run_id,
+                                "error": str(e),
+                                "ts": now_iso(),
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+            except Exception:
+                pass
+        raise
+
+    finally:
+        try:
+            if lock_path.exists():
+                lock_path.unlink()
+        except Exception:
+            pass
+
+    # Persist artifacts
+    plan_obj = plan.model_dump()
+    _write_json(cdir / "performance_plan.json", plan_obj)
+    _write_json(cdir / "llm_output.json", plan_obj)
 
     # Update chapter metadata
     cfg = get_llm_config()
     chapter.pipeline = chapter.pipeline or {}
     chapter.pipeline["llm"] = {
         "last_run_at": now_iso(),
+        "run_id": run_id,
         "provider": cfg.provider,
         "model": cfg.model,
         "artifact": "performance_plan.json",
+        "output": "llm_output.json",
+        "chunk_outputs": "llm_output_chunks.jsonl",
         "segment_count": len(segments),
+        "trace": "llm_trace.jsonl",
+        "surrounding_before": _env_int("AUDIOBOOK_LLM_SURROUNDING_CHAPTERS_BEFORE", 2),
+        "surrounding_after": _env_int("AUDIOBOOK_LLM_SURROUNDING_CHAPTERS_AFTER", 2),
+        "surrounding_segments": _env_int("AUDIOBOOK_LLM_SURROUNDING_SEGMENTS", 8),
     }
     chapter.updated_at = now_iso()
     _write_json(_chapter_json(book_id, chapter_id), chapter.model_dump())
@@ -296,7 +496,6 @@ def export_chapter_zip(book_id: str, chapter_id: str) -> bytes:
     cdir = _chapter_dir(book_id, chapter_id)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as z:
-        # Always include chapter.json
         z.writestr("chapter.json", json.dumps(chapter.model_dump(), indent=2, ensure_ascii=False))
         for p in cdir.iterdir():
             if p.is_file() and p.name != "chapter.json":
@@ -305,7 +504,6 @@ def export_chapter_zip(book_id: str, chapter_id: str) -> bytes:
 
 
 def import_from_manual_index(index: Dict[str, Any]) -> Tuple[Book, int]:
-    """Create a book + chapter stubs from a manual index JSON."""
     ensure_dirs()
 
     book_meta = index.get("book") or {}
@@ -327,7 +525,6 @@ def import_from_manual_index(index: Dict[str, Any]) -> Tuple[Book, int]:
     for vol in index.get("volumes") or []:
         vol_num = vol.get("volume_number")
         for ch in vol.get("chapters") or []:
-            # chapter object may be either a string or dict depending on generator
             if isinstance(ch, str):
                 title = ch
                 chapter_number = None
@@ -335,9 +532,7 @@ def import_from_manual_index(index: Dict[str, Any]) -> Tuple[Book, int]:
                 unlock_on = None
                 order = None
             else:
-                # prefer display_title without unlock note
                 display = ch.get("display_title") or ch.get("title") or ""
-                # strip unlock note from end
                 title = display
                 title = title.replace("\t", " ").strip()
                 title = title.rsplit("(Unlocks on", 1)[0].rstrip()
@@ -346,7 +541,6 @@ def import_from_manual_index(index: Dict[str, Any]) -> Tuple[Book, int]:
                 unlock_on = ch.get("unlock_on")
                 order = ch.get("order")
 
-                # If we have parsed chapter_title, rebuild a clean title consistently
                 if ch.get("type") == "chapter" and chapter_number is not None:
                     base_title = ch.get("chapter_title") or title
                     if part:
