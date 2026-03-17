@@ -1,0 +1,42 @@
+# Node
+node_modules
+dist
+.vite
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local app data
+data/
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+*.code-workspace
+temp_extract.txt
+imports/relibrary/*.json
+!imports/relibrary/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
+
+dump_file_length.py
+dump_files.py
+dump_tree.py
+dump.txt

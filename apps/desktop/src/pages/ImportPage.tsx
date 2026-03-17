@@ -74,10 +74,10 @@ export default function ImportPage() {
           </div>
         )}
 
-        <h3 style={{ marginTop: 16 }}>Bundled/local index files</h3>
+        <h3 style={{ marginTop: 16 }}>Local index files</h3>
         {indexes.length === 0 ? (
           <p className="muted">
-            No index files found. Put them in <code>imports/relibrary</code>.
+            No index files found. Put your own JSON files in <code>imports/relibrary</code>.
           </p>
         ) : (
           <div className="row" style={{ flexDirection: 'column' }}>
@@ -106,7 +106,7 @@ export default function ImportPage() {
 
         <h3>Upload an index JSON</h3>
         <p className="small muted">
-          You can generate these JSON files yourself (or have me generate them from copy/pasted page text).
+          You can generate these JSON files yourself and import them directly without committing them to the repo.
         </p>
 
         <input
@@ -136,7 +136,7 @@ export default function ImportPage() {
         <pre>imports/relibrary</pre>
 
         <p className="small muted">
-          Example file included: <code>imports/relibrary/pupil-of-the-wiseman.index.json</code>
+          This repo does not ship example book data. Add your own local index files there when you want to import them.
         </p>
 
         <p className="small muted">
