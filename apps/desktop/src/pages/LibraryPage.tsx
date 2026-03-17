@@ -18,13 +18,11 @@ export default function LibraryPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  // Create book modal
   const [createOpen, setCreateOpen] = useState(false)
   const [createTitle, setCreateTitle] = useState('')
   const [createBusy, setCreateBusy] = useState(false)
   const [createErr, setCreateErr] = useState<string | null>(null)
 
-  // Import book modal
   const [importOpen, setImportOpen] = useState(false)
   const [importText, setImportText] = useState('')
   const [importBusy, setImportBusy] = useState(false)
@@ -45,17 +43,14 @@ export default function LibraryPage() {
 
   useEffect(() => {
     refresh()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Auto-open import modal if /books?import=1
   useEffect(() => {
     const want = sp.get('import')
     if (want === '1') {
       setImportErr(null)
       setImportOpen(true)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp])
 
   function closeImportModal() {
@@ -63,7 +58,6 @@ export default function LibraryPage() {
     setImportText('')
     setImportErr(null)
 
-    // remove ?import=1 so it doesn't reopen on refresh
     const next = new URLSearchParams(sp)
     next.delete('import')
     setSp(next, { replace: true })
@@ -136,13 +130,13 @@ export default function LibraryPage() {
             <h1 style={{ margin: 0 }}>Library</h1>
             <div className="small muted" style={{ marginTop: 6 }}>
               Books: <span className="badge">{books.length}</span>
-              {busy ? <span className="badge">loading…</span> : null}
+              {busy ? <span className="badge">loading...</span> : null}
             </div>
           </div>
 
           <div className="row" style={{ gap: 10 }}>
-            <Link to="/">
-              <button className="secondary">Home</button>
+            <Link to="/" className="btn secondary">
+              Home
             </Link>
 
             <button className="secondary" onClick={() => setCreateOpen(true)}>
@@ -189,8 +183,8 @@ export default function LibraryPage() {
                       </div>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <Link to={`/books/${b.id}`}>
-                          <button style={{ width: 120 }}>Open</button>
+                        <Link to={`/books/${b.id}`} className="btn" style={{ width: 120 }}>
+                          Open
                         </Link>
                       </div>
                     </div>
@@ -211,8 +205,6 @@ export default function LibraryPage() {
           </button>
         </div>
       </div>
-
-      {/* CREATE BOOK MODAL */}
       {createOpen ? (
         <div
           style={{
@@ -249,7 +241,7 @@ export default function LibraryPage() {
               <input
                 value={createTitle}
                 onChange={(e) => setCreateTitle(e.target.value)}
-                placeholder="Book title…"
+              placeholder="Book title..."
                 style={{ width: '100%', marginTop: 6 }}
                 disabled={createBusy}
               />
@@ -260,14 +252,12 @@ export default function LibraryPage() {
                 Cancel
               </button>
               <button onClick={createBook} disabled={createBusy || !createTitle.trim()}>
-                {createBusy ? 'Creating…' : 'Create'}
+                {createBusy ? 'Creating...' : 'Create'}
               </button>
             </div>
           </div>
         </div>
       ) : null}
-
-      {/* IMPORT BOOK MODAL */}
       {importOpen ? (
         <div
           style={{
@@ -311,7 +301,7 @@ export default function LibraryPage() {
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               rows={12}
-              placeholder='Paste manual index JSON here (the generator output)…'
+              placeholder='Paste manual index JSON here (the generator output)...'
               style={{ width: '100%', marginTop: 10, minHeight: 260 }}
               disabled={importBusy}
             />
@@ -321,7 +311,7 @@ export default function LibraryPage() {
                 Cancel
               </button>
               <button onClick={importBook} disabled={importBusy || !importText.trim()}>
-                {importBusy ? 'Importing…' : 'Import'}
+                {importBusy ? 'Importing...' : 'Import'}
               </button>
             </div>
           </div>

@@ -7,11 +7,6 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 
 from audiobook_engine.utils.time import now_iso
 
-
-# -----------------------------
-# Minimal HTML tree builder
-# -----------------------------
-
 @dataclass
 class Node:
     tag: str
@@ -19,14 +14,7 @@ class Node:
     children: List[Union["Node", str]] = field(default_factory=list)
 
 
-_VOID_TAGS = {
-    "br",
-    "img",
-    "hr",
-    "meta",
-    "link",
-    "input",
-}
+_VOID_TAGS = {"br", "img", "hr", "meta", "link", "input"}
 
 
 class _TreeBuilder(HTMLParser):
@@ -57,11 +45,6 @@ class _TreeBuilder(HTMLParser):
     def handle_data(self, data: str) -> None:
         if data:
             self._stack[-1].children.append(data)
-
-
-# -----------------------------
-# Helpers
-# -----------------------------
 
 def _iter_nodes(node: Node) -> Iterable[Node]:
     stack = [node]
@@ -110,6 +93,14 @@ def _find_first(node: Node, tag: str) -> Optional[Node]:
     return None
 
 
+def _find_all(node: Node, tag: str) -> List[Node]:
+    out: List[Node] = []
+    for n in _iter_nodes(node):
+        if n.tag == tag:
+            out.append(n)
+    return out
+
+
 def _contains_more_marker(node: Node) -> bool:
     for n in _iter_nodes(node):
         if n.tag == "span" and (n.attrs.get("id") or "").startswith("more-"):
@@ -138,16 +129,28 @@ def _looks_like_story_paragraph(txt: str) -> bool:
     ]
     return not any(n in low for n in noise)
 
+def _is_noise_text(txt: str) -> bool:
+    low = (txt or "").lower().strip()
+    if not low:
+        return True
+    if "support us" in low:
+        return True
+    if "unlock early access" in low:
+        return True
+    if "paypal checkout" in low or "debit" in low or "credit card" in low:
+        return True
+    if "project gb" in low or "project gender bender" in low:
+        return True
+    return False
+
 
 def _is_footer_boundary(node: Node) -> bool:
     if node.tag == "hr" and (node.attrs.get("id") or "") == "ref":
         return True
-
     if node.tag == "div":
         cls = _classes(node)
         if "nextPageLink" in cls or "wpulike" in cls or "sharedaddy" in cls:
             return True
-
     return False
 
 
@@ -167,17 +170,12 @@ def _is_ignored(node: Node) -> bool:
 
 
 def _collect_emphasis_runs(node: Node) -> List[str]:
-    """
-    Minimal metadata capture for italics/emphasis.
-    We don't preserve exact offsets yet, but we do keep the emphasized text runs.
-    """
     runs: List[str] = []
     for n in _iter_nodes(node):
         if n.tag in ("em", "i"):
             txt = _clean_text(_text_content(n))
             if txt:
                 runs.append(txt)
-    # de-dup but preserve order-ish
     out: List[str] = []
     seen = set()
     for r in runs:
@@ -187,138 +185,94 @@ def _collect_emphasis_runs(node: Node) -> List[str]:
         out.append(r)
     return out
 
+def _extract_table_rows(table: Node) -> List[List[str]]:
+    rows: List[List[str]] = []
+    for tr in _iter_nodes(table):
+        if tr.tag != "tr":
+            continue
 
-# -----------------------------
-# Meta extraction
-# -----------------------------
+        cells: List[str] = []
+        for ch in tr.children:
+            if isinstance(ch, Node) and ch.tag in ("td", "th"):
+                txt = _clean_text(_text_content(ch)).replace("\n", " ").strip()
+                txt = re.sub(r"[ \t]+", " ", txt)
+                cells.append(txt)
+        if not cells:
+            for cell in _iter_nodes(tr):
+                if cell.tag in ("td", "th"):
+                    txt = _clean_text(_text_content(cell)).replace("\n", " ").strip()
+                    txt = re.sub(r"[ \t]+", " ", txt)
+                    cells.append(txt)
+        while cells and not cells[-1]:
+            cells.pop()
 
-def _extract_meta(entry: Node) -> Dict[str, Any]:
-    tables = [n for n in _iter_nodes(entry) if n.tag == "table" and (n.attrs.get("id") or "") == "fixed"]
-    chosen: Optional[Node] = None
+        if any(c for c in cells):
+            rows.append(cells)
 
-    for t in tables:
-        ttxt = _text_content(t)
-        if "Author" in ttxt and "Translator" in ttxt:
-            chosen = t
+    return rows
+
+_BLOCK_TAGS = {"p", "ul", "ol", "table", "div", "hr", "img"}
+
+
+def _children_to_blocks(children: List[Union[Node, str]]) -> List[Dict[str, Any]]:
+    blocks: List[Dict[str, Any]] = []
+    buf: List[str] = []
+
+    def flush_buf() -> None:
+        if not buf:
+            return
+        txt = _clean_text("".join(buf))
+        buf.clear()
+        if txt:
+            blocks.append({"type": "p", "text": txt})
+
+    for ch in children:
+        if isinstance(ch, str):
+            buf.append(ch)
+            continue
+        if _is_footer_boundary(ch):
+            flush_buf()
             break
 
-    if not chosen:
-        return {}
-
-    spans = [n for n in _iter_nodes(chosen) if n.tag == "span"]
-
-    meta: Dict[str, Any] = {}
-    wc_chars: Optional[int] = None
-    wc_words: Optional[int] = None
-
-    for sp in spans:
-        txt = _clean_text(_text_content(sp))
-
-        m = re.match(r"^(Author|Translator|Editor\(s\)|Original Source|English Source|Word Count)\s*:\s*(.+)$", txt)
-        if not m:
+        if _is_ignored(ch):
+            flush_buf()
             continue
 
-        key = m.group(1).strip()
-        val = m.group(2).strip()
-
-        if key == "Author":
-            meta["author"] = val
-        elif key == "Translator":
-            meta["translator"] = val
-        elif key == "Original Source":
-            meta["original_source"] = val
-        elif key == "English Source":
-            meta["english_source"] = val
-        elif key == "Editor(s)":
-            editors = [e.strip() for e in re.split(r",|&| and ", val) if e.strip()]
-            meta["editors"] = editors
-        elif key == "Word Count":
-            num_m = re.search(r"(\d[\d,]*)", val)
-            if not num_m:
-                continue
-            num = int(num_m.group(1).replace(",", ""))
-            low = val.lower()
-            if "char" in low:
-                wc_chars = num
-            elif "word" in low:
-                wc_words = num
-
-    if wc_chars is not None:
-        meta["word_count_chars"] = wc_chars
-    if wc_words is not None:
-        meta["word_count_words"] = wc_words
-
-    return meta
-
-
-def _extract_links(entry: Node) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-
-    next_url: Optional[str] = None
-    next_title: Optional[str] = None
-    index_url: Optional[str] = None
-
-    for n in _iter_nodes(entry):
-        if n.tag != "div":
+        if ch.tag in _BLOCK_TAGS:
+            flush_buf()
+            blocks.extend(_node_to_blocks(ch))
             continue
+        buf.append(_text_content(ch))
 
-        cls = _classes(n)
-
-        if "nextPageLink" in cls:
-            a = _find_first(n, "a")
-            if a:
-                next_url = (a.attrs.get("href") or "").strip() or None
-                next_title = (a.attrs.get("title") or "").strip() or None
-                if not next_title:
-                    next_title = _clean_text(_text_content(a)) or None
-
-        if "PageLink" in cls and "nextPageLink" not in cls:
-            a = _find_first(n, "a")
-            if a:
-                label = _clean_text(_text_content(a)).lower()
-                if "index" in label or "⌈" in label or "⌋" in label:
-                    index_url = (a.attrs.get("href") or "").strip() or None
-
-    if next_url:
-        out["next_url"] = next_url
-    if next_title:
-        out["next_title"] = next_title
-    if index_url:
-        out["index_url"] = index_url
-
-    return out
-
-
-# -----------------------------
-# Block extraction
-# -----------------------------
+    flush_buf()
+    return blocks
 
 def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
     if _is_ignored(node):
         return []
-
     if node.tag == "p":
-        img = _find_first(node, "img")
         txt = _clean_text(_text_content(node))
         emph = _collect_emphasis_runs(node)
 
-        if img and not txt:
-            return [
+        imgs = _find_all(node, "img")
+        out: List[Dict[str, Any]] = []
+        if txt:
+            b: Dict[str, Any] = {"type": "p", "text": txt}
+            if emph:
+                b["emphasis"] = emph
+            out.append(b)
+        for img in imgs:
+            out.append(
                 {
                     "type": "image",
                     "src": (img.attrs.get("src") or None),
                     "alt": (img.attrs.get("alt") or None),
                     "title": (img.attrs.get("title") or None),
+                    "inline": True,
                 }
-            ]
+            )
 
-        if txt:
-            b: Dict[str, Any] = {"type": "p", "text": txt}
-            if emph:
-                b["emphasis"] = emph
-            return [b]
-        return []
-
+        return out
     if node.tag in ("ul", "ol"):
         items: List[str] = []
         for li in _iter_nodes(node):
@@ -327,10 +281,32 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
                 if t:
                     items.append(t)
         return [{"type": "list", "items": items}] if items else []
-
     if node.tag == "hr":
         return [{"type": "divider"}]
-
+    if node.tag == "img":
+        return [
+            {
+                "type": "image",
+                "src": (node.attrs.get("src") or None),
+                "alt": (node.attrs.get("alt") or None),
+                "title": (node.attrs.get("title") or None),
+                "inline": False,
+            }
+        ]
+    if node.tag == "table":
+        rows = _extract_table_rows(node)
+        if not rows:
+            return []
+        return [
+            {
+                "type": "table",
+                "rows": rows,
+                "table_attrs": {
+                    "id": (node.attrs.get("id") or None),
+                    "class": (node.attrs.get("class") or None),
+                },
+            }
+        ]
     if node.tag == "div":
         cls = _classes(node)
 
@@ -346,49 +322,100 @@ def _node_to_blocks(node: Node) -> List[Dict[str, Any]]:
 
         if "su-divider" in cls:
             return [{"type": "divider"}]
+        if "su-spoiler" in cls:
+            title = ""
+            for ch in node.children:
+                if isinstance(ch, Node) and ch.tag == "div" and "su-spoiler-title" in _classes(ch):
+                    title = _clean_text(_text_content(ch))
+                    break
 
+            imgs = []
+            for im in _iter_nodes(node):
+                if im.tag == "img":
+                    imgs.append(
+                        {
+                            "type": "image",
+                            "src": (im.attrs.get("src") or None),
+                            "alt": (im.attrs.get("alt") or None),
+                            "title": (im.attrs.get("title") or None),
+                            "inline": False,
+                            "hidden": True,
+                            "spoiler_title": title or None,
+                        }
+                    )
+            return imgs
         if "code-block" in cls or "ad-slot" in cls:
             return []
-
-        out: List[Dict[str, Any]] = []
-        for ch in node.children:
-            if isinstance(ch, Node):
-                out.extend(_node_to_blocks(ch))
-        return out
-
-    if node.tag == "img":
-        return [
-            {
-                "type": "image",
-                "src": (node.attrs.get("src") or None),
-                "alt": (node.attrs.get("alt") or None),
-                "title": (node.attrs.get("title") or None),
-            }
-        ]
-
-    out = []
-    for ch in node.children:
-        if isinstance(ch, Node):
-            out.extend(_node_to_blocks(ch))
-    return out
+        return _children_to_blocks(node.children)
+    return _children_to_blocks(node.children)
 
 
 def _blocks_to_raw_text(blocks: List[Dict[str, Any]]) -> str:
     paras: List[str] = []
 
+    def _image_desc(b: Dict[str, Any]) -> str:
+        alt = (b.get("alt") or "").strip()
+        title = (b.get("title") or "").strip()
+        spoiler = (b.get("spoiler_title") or "").strip()
+        base = alt or title or "image"
+        if spoiler:
+            return f"(spoiler: {spoiler}) {base}".strip()
+        return base
+
+    def _table_lines(rows: List[List[str]]) -> List[str]:
+        lines: List[str] = []
+        for row in rows:
+            row = [str(c).strip() for c in row if str(c).strip()]
+            if not row:
+                continue
+            if len(row) % 2 == 0 and all(row[i].endswith(":") for i in range(0, len(row), 2)):
+                pairs = []
+                ok = True
+                for i in range(0, len(row), 2):
+                    lab = row[i].rstrip(":").strip()
+                    val = row[i + 1].strip()
+                    if not lab or not val:
+                        ok = False
+                        break
+                    pairs.append(f"{lab}: {val}")
+                if ok and pairs:
+                    lines.append(" | ".join(pairs))
+                    continue
+            lines.append(" | ".join(row))
+        return lines
+
     for b in blocks:
         t = b.get("type")
+
         if t in ("p", "quote"):
             txt = (b.get("text") or "").strip()
             if txt:
                 paras.append(txt)
+
         elif t == "list":
             items = b.get("items") or []
             items = [str(x).strip() for x in items if str(x).strip()]
             if items:
                 paras.append("\n".join([f"- {i}" for i in items]))
+
         elif t == "divider":
             paras.append("---")
+        elif t == "image":
+            bid = (b.get("id") or "").strip()
+            head = f"[[IMAGE {bid}]]" if bid else "[[IMAGE]]"
+            paras.append(f"{head} {_image_desc(b)}".strip())
+        elif t == "table":
+            rows = b.get("rows") or []
+            if not rows:
+                continue
+            bid = (b.get("id") or "").strip()
+            head = f"[[TABLE {bid}]]" if bid else "[[TABLE]]"
+            lines = _table_lines(rows)
+            body = "\n".join(lines).strip()
+            if body:
+                paras.append(f"{head}\n{body}\n[[/TABLE]]")
+            else:
+                paras.append(f"{head}\n[[/TABLE]]")
 
     out = "\n\n".join([p for p in paras if p]).strip()
     return out + ("\n" if out else "")
@@ -419,23 +446,18 @@ def _extract_blocks(entry: Node) -> List[Dict[str, Any]]:
                     break
         if start_idx is None:
             start_idx = 0
-
-    blocks: List[Dict[str, Any]] = []
-    for ch in children[start_idx:]:
-        if isinstance(ch, str):
-            continue
-        if _is_footer_boundary(ch):
-            break
-        if _is_ignored(ch):
-            continue
-        blocks.extend(_node_to_blocks(ch))
+    blocks = _children_to_blocks(children[start_idx:])
 
     cleaned: List[Dict[str, Any]] = []
     for b in blocks:
         bt = b.get("type")
-        if bt in ("p", "quote") and not (b.get("text") or "").strip():
-            continue
+        if bt in ("p", "quote"):
+            txt = (b.get("text") or "").strip()
+            if not txt or _is_noise_text(txt):
+                continue
         if bt == "list" and not b.get("items"):
+            continue
+        if bt == "table" and not b.get("rows"):
             continue
         cleaned.append(b)
 
@@ -443,11 +465,6 @@ def _extract_blocks(entry: Node) -> List[Dict[str, Any]]:
         b["id"] = f"blk_{idx:04d}"
 
     return cleaned
-
-
-# -----------------------------
-# Public API
-# -----------------------------
 
 def parse_relibrary_entry_html(html: str) -> Dict[str, Any]:
     if not html or not html.strip():
@@ -472,7 +489,4 @@ def parse_relibrary_entry_html(html: str) -> Dict[str, Any]:
 
     raw_text = _blocks_to_raw_text(blocks)
 
-    return {
-        "structured": structured,
-        "raw_text": raw_text,
-    }
+    return {"structured": structured, "raw_text": raw_text}

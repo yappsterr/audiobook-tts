@@ -50,31 +50,61 @@ a:hover {
   flex-wrap: wrap;
 }
 
-button {
-  background: #1f6feb;
-  border: 0;
+button,
+.btn {
+  background: linear-gradient(180deg, #2b6dff 0%, #1f5ad6 100%);
+  border: 1px solid #3a7afe;
   color: white;
   padding: 8px 12px;
   border-radius: 8px;
   cursor: pointer;
+  font-weight: 600;
+  box-shadow: 0 8px 18px rgba(31, 111, 235, 0.25);
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease, background 120ms ease;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-button:disabled {
+button:hover:not(:disabled),
+.btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(31, 111, 235, 0.32);
+  border-color: #5a92ff;
+  text-decoration: none;
+}
+
+button:active:not(:disabled),
+.btn:active {
+  transform: translateY(0);
+  box-shadow: 0 6px 14px rgba(31, 111, 235, 0.22);
+}
+
+button:disabled,
+.btn.disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
-button.secondary {
-  background: transparent;
-  border: 1px solid #2a2a2a;
-  color: #e6e6e6;
+button.secondary,
+.btn.secondary {
+  background: #0f172a;
+  border: 1px solid #2f3b52;
+  color: #d4dbe6;
+  box-shadow: none;
 }
 
-button.secondary:hover {
-  background: #141a2a;
+button.secondary:hover,
+.btn.secondary:hover {
+  background: #142036;
+  border-color: #4b5a78;
 }
 
-button.sm {
+button.sm,
+.btn.sm {
   padding: 6px 10px;
   font-size: 12px;
   border-radius: 8px;
@@ -110,10 +140,13 @@ h1, h2, h3 {
 .badge {
   display: inline-block;
   padding: 2px 8px;
-  border: 1px solid #2a2a2a;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
   font-size: 12px;
   margin-left: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #c7d1df;
+  font-weight: 600;
 }
 
 hr {
@@ -130,9 +163,77 @@ pre {
   border-radius: 8px;
 }
 
-/* ---------
-   New UI helpers
---------- */
+.scroll-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scroll-hide::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.notify-stack {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 99999;
+  display: grid;
+  gap: 10px;
+  max-width: min(360px, 90vw);
+}
+
+.notify {
+  background: rgba(15, 19, 32, 0.96);
+  border: 1px solid #2a2a2a;
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.notify-info {
+  border-color: #3b82f6;
+}
+
+.notify-success {
+  border-color: #22c55e;
+}
+
+.notify-warning {
+  border-color: #f59e0b;
+}
+
+.notify-error {
+  border-color: #ef4444;
+}
+
+.notify-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.notify-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.notify-message {
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.notify-close {
+  background: transparent;
+  border: 0;
+  color: #e6e6e6;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
 
 .grid {
   display: grid;
@@ -142,12 +243,12 @@ pre {
 
 .toolbar {
   position: sticky;
-  top: 56px; /* below the main nav */
+  top: 56px;
   z-index: 5;
   background: #0f1320;
   border-bottom: 1px solid #222;
   padding: 10px;
-  margin: -12px -12px 12px -12px; /* stretch to card edges */
+  margin: -12px -12px 12px -12px;
   border-top-left-radius: 10px;
   border-top-right-radius: 10px;
 }
@@ -198,7 +299,7 @@ details.volume[open] summary::before {
 }
 
 .volumeSummary {
-  scroll-margin-top: 80px; /* helps "jump to volume" not hide under sticky nav */
+  scroll-margin-top: 80px;
 }
 
 .chapterRow {

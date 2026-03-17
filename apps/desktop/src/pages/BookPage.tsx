@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, Book, Chapter } from '../api'
+import { api, Book, Chapter, CharacterBible, VoiceRegistry } from '../api'
+import { CharacterBiblePanel } from '../components/CharacterBiblePanel'
 
 type FilterMode = 'all' | 'needs_raw' | 'needs_pipeline' | 'done'
 
@@ -19,7 +21,7 @@ function makeVolumeGroups(chapters: Chapter[]): VolumeGroup[] {
   const map = new Map<string, VolumeGroup>()
 
   for (const ch of chapters) {
-    const vol = ch.volume_number ?? null
+    const vol = ch.volume_number  -  null
     const key = vol == null ? 'unsorted' : `v${vol}`
     const label = vol == null ? 'Unsorted' : `Volume ${vol}`
 
@@ -44,21 +46,32 @@ export default function BookPage() {
   const [book, setBook] = useState<Book | null>(null)
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [err, setErr] = useState<string | null>(null)
-
-  // add-chapter form
+  const [bible, setBible] = useState<CharacterBible | null>(null)
+  const [bibleErr, setBibleErr] = useState<string | null>(null)
+  const [bibleOpen, setBibleOpen] = useState(false)
+  const [voiceRegistry, setVoiceRegistry] = useState<VoiceRegistry | null>(null)
+  const [voiceErr, setVoiceErr] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState('')
   const [newVol, setNewVol] = useState<string>('')
   const [newChapterNumber, setNewChapterNumber] = useState<string>('')
   const [newPart, setNewPart] = useState<string>('')
   const [newRaw, setNewRaw] = useState<string>('')
   const [busy, setBusy] = useState(false)
-
-  // chapters UX
   const [query, setQuery] = useState('')
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
   const [jumpTo, setJumpTo] = useState<string>('')
 
   const [openVolumes, setOpenVolumes] = useState<Record<string, boolean>>({})
+
+  function openInNewTabIfRequested(e: ReactMouseEvent, href: string) {
+    const wantsNewTab = e.button === 1 || e.metaKey || e.ctrlKey
+    if (!wantsNewTab) return
+    e.preventDefault()
+    e.stopPropagation()
+    const url = new URL(href, window.location.origin).toString()
+    const win = window.open(url, '_blank', 'noopener')
+    if (win) win.opener = null
+  }
 
   async function refresh() {
     if (!bookId) return
@@ -68,6 +81,20 @@ export default function BookPage() {
       setChapters(await api.listChapters(bookId))
     } catch (e: any) {
       setErr(e?.message || String(e))
+    }
+
+    try {
+      setBible(await api.getCharacterBible(bookId))
+      setBibleErr(null)
+    } catch (e: any) {
+      setBibleErr(e?.message || String(e))
+    }
+
+    try {
+      setVoiceRegistry(await api.getVoiceRegistry())
+      setVoiceErr(null)
+    } catch (e: any) {
+      setVoiceErr(e?.message || String(e))
     }
   }
 
@@ -97,7 +124,7 @@ export default function BookPage() {
       if (filterMode === 'done' && !(ch.has_raw && hasPipeline(ch))) return false
 
       if (q) {
-        const hay = `${ch.title} ${ch.volume_number ?? ''} ${ch.chapter_number ?? ''} ${ch.part ?? ''}`.toLowerCase()
+        const hay = `${ch.title} ${ch.volume_number  -  ''} ${ch.chapter_number  -  ''} ${ch.part  -  ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -106,17 +133,13 @@ export default function BookPage() {
 
   const groups = useMemo(() => makeVolumeGroups(filteredChapters), [filteredChapters])
   const groupSig = useMemo(() => groups.map((g) => g.key).join('|'), [groups])
-
-  // default open behavior:
-  // - if searching/filtering, open all
-  // - otherwise open first volume only
   useEffect(() => {
     const autoOpenAll = query.trim() !== '' || filterMode !== 'all'
     setOpenVolumes((prev) => {
       const next: Record<string, boolean> = {}
       groups.forEach((g, idx) => {
         if (autoOpenAll) next[g.key] = true
-        else next[g.key] = prev[g.key] ?? idx === 0
+        else next[g.key] = prev[g.key]  -  idx === 0
       })
       return next
     })
@@ -129,7 +152,6 @@ export default function BookPage() {
   }
 
   function scrollToVolume(key: string) {
-    // ensure open
     setOpenVolumes((prev) => ({ ...prev, [key]: true }))
     const el = document.getElementById(`vol-${key}`)
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -165,11 +187,10 @@ export default function BookPage() {
 
   return (
     <div className="row">
-      {/* Left column */}
       <div className="card" style={{ flex: '1 1 420px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <h2 style={{ margin: 0 }}>{book?.title || 'Loading…'}</h2>
+            <h2 style={{ margin: 0 }}>{book?.title || 'Loading...'}</h2>
             <div className="small muted">
               id: <code>{bookId}</code>
               {book?.source?.provider ? <span className="badge">{String(book.source.provider)}</span> : null}
@@ -185,8 +206,8 @@ export default function BookPage() {
           </div>
 
           <div>
-            <Link to="/">
-              <button className="secondary">Back</button>
+            <Link to="/" className="btn secondary">
+              Back
             </Link>
           </div>
         </div>
@@ -229,10 +250,52 @@ export default function BookPage() {
         <div style={{ marginTop: 12 }} />
 
         <details className="simple">
+          <summary>Character bible</summary>
+
+          {bibleErr || voiceErr ? (
+            <div className="card" style={{ borderColor: '#7a1f1f', marginTop: 10 }}>
+              <strong>Error</strong>
+              <div className="small">{bibleErr || voiceErr}</div>
+            </div>
+          ) : null}
+
+          <div className="small muted" style={{ marginTop: 10 }}>
+            {bible?.personas?.length || bible?.characters?.length ? (
+              <>
+                {(bible.personas?.length || bible.characters?.length || 0)} personas, {bible.entities?.length || 0}{' '}
+                entities, {voiceRegistry?.voices?.length || 0} voice profiles
+              </>
+            ) : (
+              <>No personas configured yet.</>
+            )}
+          </div>
+
+          {bible?.personas?.length || bible?.characters?.length ? (
+            <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
+              {(bible.personas || bible.characters || []).map((ch, idx) => (
+                <div key={`${idx}-${ch?.name || ch?.id || 'persona'}`} className="small">
+                  <strong>{ch?.display_name || ch?.name || ch?.id || 'Unnamed'}</strong>
+                  {ch?.entity_id ? <span className="badge">{ch.entity_id}</span> : <span className="badge">no entity</span>}
+                  {ch?.voice_id ? <span className="badge">{ch.voice_id}</span> : <span className="badge">no voice</span>}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div style={{ marginTop: 12 }}>
+            <button className="secondary sm" onClick={() => setBibleOpen(true)}>
+              Manage character bible
+            </button>
+          </div>
+        </details>
+
+        <div style={{ marginTop: 12 }} />
+
+        <details className="simple">
           <summary>Add a chapter</summary>
 
           <p className="small muted" style={{ marginTop: 10 }}>
-            Import creates stubs. Paste a chapter’s text here (or on the chapter page) when you have it.
+            Import creates stubs. Paste a chapter's text here (or on the chapter page) when you have it.
           </p>
 
           <div className="row">
@@ -264,24 +327,38 @@ export default function BookPage() {
               value={newRaw}
               onChange={(e) => setNewRaw(e.target.value)}
               rows={6}
-              placeholder="Paste chapter text here…"
+              placeholder="Paste chapter text here..."
             />
           </div>
 
           <div style={{ marginTop: 8 }}>
             <button onClick={onAddChapter} disabled={busy || !newTitle.trim()}>
-              {busy ? 'Adding…' : 'Add chapter'}
+              {busy ? 'Adding...' : 'Add chapter'}
             </button>
           </div>
         </details>
       </div>
 
-      {/* Right column */}
+      <CharacterBiblePanel
+        open={bibleOpen}
+        bookId={bookId}
+        onClose={() => setBibleOpen(false)}
+        onLoaded={(next) => {
+          setBible(next)
+          setBibleErr(null)
+        }}
+        onSaved={(next) => {
+          setBible(next)
+          setBibleErr(null)
+          refresh()
+        }}
+      />
+
       <div className="card" style={{ flex: '1 1 600px' }}>
         <div className="toolbar">
           <div className="row" style={{ alignItems: 'center' }}>
             <div style={{ flex: '1 1 260px', minWidth: 220 }}>
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chapters…" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chapters..." />
               <div className="small muted" style={{ marginTop: 6 }}>
                 showing {filteredChapters.length} / {chapters.length}
               </div>
@@ -317,7 +394,7 @@ export default function BookPage() {
                   if (key) scrollToVolume(key)
                 }}
               >
-                <option value="">Jump to volume…</option>
+                <option value="">Jump to volume...</option>
                 {groups.map((g) => (
                   <option key={g.key} value={g.key}>
                     {g.label}
@@ -359,7 +436,7 @@ export default function BookPage() {
                 <summary className="volumeSummary" id={`vol-${g.key}`}>
                   <span>{g.label}</span>
                   <span className="small muted">
-                    {g.chapters.length} ch · {rawCount} raw · {pipedCount} pipeline
+                    {g.chapters.length} ch - {rawCount} raw - {pipedCount} pipeline
                   </span>
                 </summary>
 
@@ -368,7 +445,13 @@ export default function BookPage() {
                     <div key={ch.id} className="chapterRow">
                       <div style={{ flex: 1 }}>
                         <div className="title">
-                          <Link to={`/books/${bookId}/chapters/${ch.id}`}>{ch.title}</Link>
+                          <Link
+                            to={`/books/${bookId}/chapters/${ch.id}`}
+                            onClick={(e) => openInNewTabIfRequested(e, `/books/${bookId}/chapters/${ch.id}`)}
+                            onAuxClick={(e) => openInNewTabIfRequested(e, `/books/${bookId}/chapters/${ch.id}`)}
+                          >
+                            {ch.title}
+                          </Link>
                         </div>
                         <div className="small muted" style={{ marginTop: 6 }}>
                           {ch.has_raw ? <span className="badge">raw</span> : <span className="badge">stub</span>}
@@ -379,8 +462,13 @@ export default function BookPage() {
                       </div>
 
                       <div>
-                        <Link to={`/books/${bookId}/chapters/${ch.id}`}>
-                          <button className="secondary sm">Open</button>
+                        <Link
+                          to={`/books/${bookId}/chapters/${ch.id}`}
+                          className="btn secondary sm"
+                          onClick={(e) => openInNewTabIfRequested(e, `/books/${bookId}/chapters/${ch.id}`)}
+                          onAuxClick={(e) => openInNewTabIfRequested(e, `/books/${bookId}/chapters/${ch.id}`)}
+                        >
+                          Open
                         </Link>
                       </div>
                     </div>

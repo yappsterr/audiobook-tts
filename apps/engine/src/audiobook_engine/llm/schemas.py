@@ -74,7 +74,7 @@ class Delivery(BaseModel):
     pitch: Pitch = "normal"
     energy: Energy = "normal"
     volume: Volume = "normal"
-    style: Optional[str] = None  # e.g. "whisper", "shout", "sarcastic", etc.
+    style: Optional[str] = None
 
 
 def _default_emotion() -> Emotion:
@@ -89,14 +89,13 @@ class SegmentPlan(BaseModel):
     id: str
     kind: SegmentKind
     speaker: str
-
-    # Defaults here make parsing resilient even if the model omits them.
-    # We still strongly instruct the model to provide them.
+    speaker_entity_id: Optional[str] = None
+    speaker_persona_id: Optional[str] = None
     speaker_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     emotion: Emotion = Field(default_factory=_default_emotion)
     delivery: Delivery = Field(default_factory=_default_delivery)
 
-    voice_hint: Optional[str] = None  # e.g. "male_elder_01" (placeholder mapping)
+    voice_hint: Optional[str] = None
     notes: List[str] = Field(default_factory=list)
 
     @field_validator("notes", mode="before")
@@ -109,7 +108,7 @@ class SegmentPlan(BaseModel):
     def _v_speaker_confidence(cls, v: Any) -> float:
         if v is None or v == "":
             return 0.0
-        return v  # let pydantic coerce str->float etc
+        return v
 
 
 class ChapterPerformancePlan(BaseModel):
@@ -117,3 +116,30 @@ class ChapterPerformancePlan(BaseModel):
     characters_found: List[str] = Field(default_factory=list)
     new_characters: List[str] = Field(default_factory=list)
     segments: List[SegmentPlan]
+
+class RollingSummary(BaseModel):
+    version: str = "rolling_summary.v1"
+    summary: str = ""
+    plot_points: List[str] = Field(default_factory=list)
+    characters: List[str] = Field(default_factory=list)
+
+    @field_validator("plot_points", "characters", mode="before")
+    @classmethod
+    def _v_list_fields(cls, v: Any) -> List[str]:
+        return _coerce_str_list(v)
+
+class SegmentSplitPart(BaseModel):
+    start: int
+    end: int
+    text: str
+    kind_hint: Optional[SegmentKind] = None
+    speaker_hint: Optional[str] = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+class SegmentSplitDecision(BaseModel):
+    id: str
+    split: bool = False
+    parts: List[SegmentSplitPart] = Field(default_factory=list)
+
+class SegmentSplitChunk(BaseModel):
+    segments: List[SegmentSplitDecision]

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { clamp } from './utils'
 
 export const HANDLE_W = 10
-export const LEFT_MIN = 320
+export const LEFT_MIN = 360
 export const RIGHT_MIN = 340
 export const CENTER_MIN = 520
 
@@ -19,11 +19,11 @@ export function useResizableColumns() {
 
   const [leftW, setLeftW] = useState<number>(() => {
     try {
-      if (typeof window === 'undefined') return 420
+      if (typeof window === 'undefined') return 460
       const v = Number(window.localStorage.getItem('chapter_split_left_w') || '')
-      return Number.isFinite(v) && v > 0 ? v : 420
+      return Number.isFinite(v) && v > 0 ? v : 460
     } catch {
-      return 420
+      return 460
     }
   })
 
@@ -54,7 +54,6 @@ export function useResizableColumns() {
       window.localStorage.setItem('chapter_split_left_w', String(Math.round(lw)))
       window.localStorage.setItem('chapter_split_right_w', String(Math.round(rw)))
     } catch {
-      // ignore
     }
   }
 
@@ -75,7 +74,6 @@ export function useResizableColumns() {
       document.body.style.userSelect = 'none'
       document.body.style.cursor = 'col-resize'
     } catch {
-      // ignore
     }
 
     const onMove = (ev: PointerEvent) => {
@@ -101,7 +99,6 @@ export function useResizableColumns() {
         document.body.style.userSelect = ''
         document.body.style.cursor = ''
       } catch {
-        // ignore
       }
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)

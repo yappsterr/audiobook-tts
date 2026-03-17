@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
@@ -22,6 +23,9 @@ class Job:
     updated_at: str
     payload: Dict[str, Any]
     error: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    duration_ms: Optional[int] = None
 
 
 def _job_path(job_id: str) -> Path:
@@ -48,9 +52,37 @@ def update_job(job_id: str, **patch: Any) -> Job:
     d = asdict(job)
     d.update(patch)
     d["updated_at"] = now_iso()
+    status = str(d.get("status") or "").strip().lower()
+    if status == "running":
+        if not d.get("started_at"):
+            d["started_at"] = d["updated_at"]
+        d["finished_at"] = None
+        d["duration_ms"] = None
+    elif status in ("done", "error"):
+        if not d.get("started_at"):
+            d["started_at"] = d.get("created_at") or d["updated_at"]
+        d["finished_at"] = d["updated_at"]
+        try:
+            started = now_iso() if not d.get("started_at") else d["started_at"]
+            start_ms = _parse_time_ms(started)
+            end_ms = _parse_time_ms(d["finished_at"])
+            if start_ms is not None and end_ms is not None and end_ms >= start_ms:
+                d["duration_ms"] = int(end_ms - start_ms)
+        except Exception:
+            pass
     new = Job(**d)
     _job_path(job_id).write_text(json.dumps(asdict(new), indent=2), encoding="utf-8")
     return new
+
+
+def _parse_time_ms(iso: Optional[str]) -> Optional[int]:
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return None
 
 
 def read_job(job_id: str) -> Job:

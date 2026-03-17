@@ -4,22 +4,22 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
+from audiobook_engine.llm.runtime import normalize_device_preference, read_llm_runtime
+
 
 @dataclass(frozen=True)
 class LLMConfig:
-    # Core (used by all providers)
-    provider: str  # "ollama" | "openai"
+    provider: str
     base_url: str
     api_key: str
     model: str
     temperature: float
     max_tokens: int
     seed: Optional[int] = None
-
-    # Ollama-native extras (used by llm/client.py when talking to /api/chat)
-    # These are *not* the old OpenAI-compatible /v1 settings.
     ollama_num_ctx: int = 4096
     ollama_keep_alive: str = "30m"
+    ollama_device: str = "auto"
+    max_concurrency: int = 1
 
 
 def get_llm_config() -> LLMConfig:
@@ -45,6 +45,7 @@ def get_llm_config() -> LLMConfig:
       AUDIOBOOK_OLLAMA_KEEP_ALIVE=30m (e.g. 5m, 30m, 2h, -1)
     """
     provider = (os.getenv("AUDIOBOOK_LLM_PROVIDER") or "ollama").strip().lower()
+    runtime = read_llm_runtime()
 
     if provider == "openai":
         base_url = (os.getenv("AUDIOBOOK_LLM_BASE_URL") or "https://api.openai.com/v1").strip()
@@ -53,18 +54,36 @@ def get_llm_config() -> LLMConfig:
     else:
         provider = "ollama"
         base_url = (os.getenv("AUDIOBOOK_LLM_BASE_URL") or "http://localhost:11434/v1").strip()
-        api_key = (os.getenv("AUDIOBOOK_LLM_API_KEY") or "ollama").strip()  # dummy key is fine
-        model = (os.getenv("AUDIOBOOK_LLM_MODEL") or "qwen2.5:14b-instruct").strip()
+        api_key = (os.getenv("AUDIOBOOK_LLM_API_KEY") or "ollama").strip()
+        default_model = (os.getenv("AUDIOBOOK_LLM_MODEL") or "qwen2.5:14b-instruct").strip()
+        model = runtime.model_override or default_model
 
     temperature = float((os.getenv("AUDIOBOOK_LLM_TEMPERATURE") or "0.2").strip())
     max_tokens = int((os.getenv("AUDIOBOOK_LLM_MAX_TOKENS") or "2048").strip())
 
     seed_env = (os.getenv("AUDIOBOOK_LLM_SEED") or "").strip()
     seed = int(seed_env) if seed_env else None
-
-    # Ollama-native extras
-    ollama_num_ctx = int((os.getenv("AUDIOBOOK_OLLAMA_NUM_CTX") or "4096").strip())
+    num_ctx_env = (os.getenv("AUDIOBOOK_OLLAMA_NUM_CTX") or "").strip()
+    if num_ctx_env:
+        ollama_num_ctx = int(num_ctx_env)
+    elif runtime.ollama_num_ctx is not None:
+        ollama_num_ctx = int(runtime.ollama_num_ctx)
+    else:
+        ollama_num_ctx = 4096
     ollama_keep_alive = (os.getenv("AUDIOBOOK_OLLAMA_KEEP_ALIVE") or "30m").strip()
+    device_env = os.getenv("AUDIOBOOK_OLLAMA_DEVICE")
+    if device_env is not None and device_env.strip():
+        ollama_device = normalize_device_preference(device_env)
+    else:
+        ollama_device = runtime.device_preference
+
+    max_concurrency_env = (os.getenv("AUDIOBOOK_LLM_MAX_CONCURRENCY") or "").strip()
+    if max_concurrency_env:
+        max_concurrency = int(max_concurrency_env)
+    elif runtime.max_concurrency is not None:
+        max_concurrency = int(runtime.max_concurrency)
+    else:
+        max_concurrency = 1 if provider == "ollama" else 4
 
     return LLMConfig(
         provider=provider,
@@ -76,4 +95,6 @@ def get_llm_config() -> LLMConfig:
         seed=seed,
         ollama_num_ctx=ollama_num_ctx,
         ollama_keep_alive=ollama_keep_alive,
+        ollama_device=ollama_device,
+        max_concurrency=max_concurrency,
     )

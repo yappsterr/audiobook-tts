@@ -23,7 +23,7 @@ export default function LandingPage() {
           <h1 style={{ margin: '10px 0 6px 0' }}>Audiobook TTS</h1>
 
           <p className="muted" style={{ margin: 0 }}>
-            Library → Book → Chapter → Pipeline → LLM plan.
+            {'Library -> Book -> Chapter -> Pipeline -> LLM plan.'}
           </p>
 
           <div className="row" style={{ justifyContent: 'center', marginTop: 14, gap: 10 }}>
@@ -33,6 +33,10 @@ export default function LandingPage() {
 
             <Link to="/books?import=1">
               <button className="secondary">Import Book</button>
+            </Link>
+
+            <Link to="/monitor">
+              <button className="secondary">Analysis Monitor</button>
             </Link>
           </div>
 
